@@ -1,0 +1,70 @@
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String
+  username  String
+  quizzes   Quiz[]
+  createdAt DateTime @default(now())
+}
+
+model Quiz {
+  id          String     @id @default(uuid())
+  title       String
+  description String?
+  host        User       @relation(fields: [hostId], references: [id])
+  hostId      String
+  questions   Question[]
+  sessions    Session[]
+  createdAt   DateTime   @default(now())
+}
+
+model Question {
+  id            String   @id @default(uuid())
+  quiz          Quiz     @relation(fields: [quizId], references: [id])
+  quizId        String
+  text          String
+  timer         Int      @default(20) // seconds
+  points        Int      @default(100)
+  options       Option[]
+  order         Int
+}
+
+model Option {
+  id         String   @id @default(uuid())
+  question   Question @relation(fields: [questionId], references: [id])
+  questionId String
+  text       String
+  isCorrect  Boolean
+}
+
+model Session {
+  id           String        @id @default(uuid())
+  quiz         Quiz          @relation(fields: [quizId], references: [id])
+  quizId       String
+  pin          String        @unique
+  status       SessionStatus @default(LOBBY)
+  participants Participant[]
+  createdAt    DateTime      @default(now())
+}
+
+enum SessionStatus {
+  LOBBY
+  IN_PROGRESS
+  FINISHED
+}
+
+model Participant {
+  id        String   @id @default(uuid())
+  session   Session  @relation(fields: [sessionId], references: [id])
+  sessionId String
+  name      String
+  score     Int      @default(0)
+}
