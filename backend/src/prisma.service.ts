@@ -17,7 +17,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
       await this.$connect();
       console.log('Database connected successfully.');
     } catch (error) {
-      console.error('Database connection failed:', error.message);
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('Database connection failed:', message);
     }
   }
 }

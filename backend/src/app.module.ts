@@ -6,6 +6,9 @@ import { PrismaService } from './prisma.service';
 import { RedisService } from './redis.service';
 import { QuizGateway } from './quiz.gateway';
 import { QuizController } from './quiz.controller';
+import { AuthController } from './auth/auth.controller';
+import { AuthService } from './auth/auth.service';
+import { JwtAuthGuard } from './auth/jwt-auth.guard';
 
 @Module({
   imports: [
@@ -13,7 +16,14 @@ import { QuizController } from './quiz.controller';
       isGlobal: true,
     }),
   ],
-  controllers: [AppController, QuizController],
-  providers: [AppService, PrismaService, RedisService, QuizGateway],
+  controllers: [AppController, QuizController, AuthController],
+  providers: [
+    AppService,
+    PrismaService,
+    RedisService,
+    QuizGateway,
+    AuthService,
+    JwtAuthGuard,
+  ],
 })
 export class AppModule {}

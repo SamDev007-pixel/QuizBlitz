@@ -1,20 +1,51 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Trash2, CheckCircle2, ChevronLeft, Save, Timer, Award } from 'lucide-react';
+import { Plus, Trash2, CheckCircle2, ChevronLeft } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { API_URL } from '@/lib/config';
+import { clearAuthToken, getAuthHeaders, getAuthToken } from '@/lib/auth';
+
+interface OptionDraft {
+  text: string;
+  isCorrect: boolean;
+}
+
+interface QuestionDraft {
+  text: string;
+  timer: number;
+  points: number;
+  options: OptionDraft[];
+}
 
 export default function CreateQuiz() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [questions, setQuestions] = useState([
+  const [questions, setQuestions] = useState<QuestionDraft[]>([
     { text: '', timer: 20, points: 1000, options: [{ text: '', isCorrect: true }, { text: '', isCorrect: false }] }
   ]);
   const [saving, setSaving] = useState(false);
   const router = useRouter();
+
+  useEffect(() => {
+    const token = getAuthToken();
+    if (!token) {
+      router.replace('/host/login');
+      return;
+    }
+    fetch(`${API_URL}/auth/me`, { headers: getAuthHeaders() })
+      .then((res) => {
+        if (!res.ok) {
+          clearAuthToken();
+          router.replace('/host/login');
+        }
+      })
+      .catch(() => {
+        // Keep page usable if transient network hiccup; save will validate
+      });
+  }, [router]);
 
   const addQuestion = () => {
     setQuestions([...questions, { text: '', timer: 20, points: 1000, options: [{ text: '', isCorrect: true }, { text: '', isCorrect: false }] }]);
@@ -36,43 +67,57 @@ export default function CreateQuiz() {
 
   const setCorrectOption = (qIndex: number, oIndex: number) => {
     const newQuestions = [...questions];
-    newQuestions[qIndex].options.forEach((o, i) => o.isCorrect = i === oIndex);
+    newQuestions[qIndex].options.forEach((o, i) => (o.isCorrect = i === oIndex));
     setQuestions(newQuestions);
   };
 
-  const updateQuestion = (qIndex: number, field: string, value: any) => {
+  const updateQuestion = <K extends keyof QuestionDraft>(
+    qIndex: number,
+    field: K,
+    value: QuestionDraft[K],
+  ) => {
     const newQs = [...questions];
-    (newQs[qIndex] as any)[field] = value;
+    newQs[qIndex][field] = value;
     setQuestions(newQs);
   };
 
   const handleSave = async () => {
-    if (!title) return alert('Please enter a quiz title');
-    
-    // Validate questions
+    if (!title.trim()) return alert('Please enter a quiz title');
+
     for (const q of questions) {
-      if (!q.text) return alert('One of your questions is empty');
-      if (q.options.some(o => !o.text)) return alert('Ensure all options have text');
+      if (!q.text.trim()) return alert('One of your questions is empty');
+      if (q.options.some((o) => !o.text.trim())) return alert('Ensure all options have text');
     }
 
     setSaving(true);
     try {
       const response = await fetch(`${API_URL}/quizzes`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({
           title,
           description,
-          hostId: 'admin-id', // We should resolve this in the backend for development
-          questions
-        })
+          questions,
+        }),
       });
+
+      if (response.status === 401) {
+        clearAuthToken();
+        router.replace('/host/login');
+        return;
+      }
 
       if (response.ok) {
         router.push('/host');
       } else {
         const errorData = await response.json();
-        alert(`Failed to save: ${errorData.message || 'Unknown error'}`);
+        const msg = Array.isArray(errorData.message)
+          ? errorData.message.join(', ')
+          : errorData.message || 'Unknown error';
+        alert(`Failed to save: ${msg}`);
       }
     } catch (err) {
       console.error('Failed to save quiz:', err);
@@ -83,21 +128,28 @@ export default function CreateQuiz() {
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#0a0a0b] text-white/90 selection:bg-primary/30 flex flex-col">
+    <div className="min-h-screen w-full bg-[#0d131c] text-white/90 selection:bg-[#42B3FF]/30 flex flex-col">
       {/* Streamlined Header */}
-      <header className="w-full px-6 md:px-12 py-6 flex justify-between items-center border-b border-white/[0.05] shrink-0 sticky top-0 bg-[#0a0a0b] z-50">
+      <header className="w-full px-6 md:px-12 py-6 flex justify-between items-center border-b border-[#42B3FF]/10 shrink-0 sticky top-0 bg-[#161D27]/90 backdrop-blur-md z-50">
         <Link href="/host" className="hidden md:flex items-center gap-2 text-text-secondary hover:text-white transition-all font-black text-[12px] uppercase tracking-[0.05em]">
           <ChevronLeft size={16} />
           Back
         </Link>
-        <div className="flex flex-col items-center md:absolute md:left-1/2 md:-translate-x-1/2">
-          <span className="text-[11px] font-black tracking-[0.05em] text-text-secondary uppercase">AWS REC</span>
-          <span className="text-[22px] font-black tracking-tighter leading-none -mt-0.5 text-gradient uppercase">QUIZ BLITZ</span>
+        <div className="flex items-center gap-3 md:absolute md:left-1/2 md:-translate-x-1/2">
+          <img
+            src="/logo.png"
+            alt="SBG REC Logo"
+            className="h-8 w-8 rounded-lg object-cover border border-[#42B3FF]/25"
+          />
+          <div className="flex flex-col items-start">
+            <span className="text-[11px] font-black tracking-[0.05em] text-text-secondary uppercase">AWS REC</span>
+            <span className="text-[22px] font-black tracking-tighter leading-none -mt-0.5 text-gradient uppercase">QUIZ BLITZ</span>
+          </div>
         </div>
-        <button 
-          onClick={handleSave} 
+        <button
+          onClick={handleSave}
           disabled={saving}
-          className="h-10 px-6 rounded-lg bg-[#6d28d9] text-white font-black text-xs uppercase flex items-center gap-2 hover:bg-[#5b21b6] transition-all shadow-lg shadow-purple-900/20 disabled:opacity-40 ml-auto md:ml-0"
+          className="h-10 px-6 rounded-lg bg-[#42B3FF] text-[#0b1118] font-black text-xs uppercase flex items-center gap-2 hover:bg-[#66c2ff] transition-all shadow-lg shadow-[#42B3FF]/20 disabled:opacity-40 ml-auto md:ml-0"
         >
           {saving ? 'Saving...' : 'Save Quiz'}
         </button>
@@ -136,30 +188,30 @@ export default function CreateQuiz() {
                   {/* Left: Metadata & Controls */}
                   <div className="w-full md:w-48 shrink-0 space-y-4">
                     <div className="text-[10px] font-black text-primary-light uppercase tracking-widest flex items-center gap-2">
-                       Question {qIndex + 1}
+                      Question {qIndex + 1}
                     </div>
                     <div className="space-y-2">
-                       <label className="text-[10px] font-black text-text-secondary/40 uppercase block">Time Limit</label>
-                       <select 
-                          value={q.timer}
-                          onChange={(e) => updateQuestion(qIndex, 'timer', parseInt(e.target.value))}
-                          className="w-full bg-white/5 border border-white/5 p-2 rounded-lg text-xs font-black uppercase outline-none focus:border-primary/40"
-                        >
-                          {[5, 10, 20, 30, 60].map(t => <option key={t} value={t} className="bg-[#0a0a0b] text-white">{t}s</option>)}
-                        </select>
+                      <label className="text-[10px] font-black text-text-secondary/40 uppercase block">Time Limit</label>
+                      <select
+                        value={q.timer}
+                        onChange={(e) => updateQuestion(qIndex, 'timer', parseInt(e.target.value, 10))}
+                        className="w-full bg-white/5 border border-white/5 p-2 rounded-lg text-xs font-black uppercase outline-none focus:border-primary/40"
+                      >
+                        {[5, 10, 20, 30, 60].map((t) => <option key={t} value={t} className="bg-[#161D27] text-white">{t}s</option>)}
+                      </select>
                     </div>
                     <div className="space-y-2">
-                       <label className="text-[10px] font-black text-text-secondary/40 uppercase block">Points</label>
-                       <select 
-                          value={q.points}
-                          onChange={(e) => updateQuestion(qIndex, 'points', parseInt(e.target.value))}
-                          className="w-full bg-white/5 border border-white/5 p-2 rounded-lg text-xs font-black uppercase outline-none focus:border-primary/40"
-                        >
-                          {[500, 1000, 1500, 2000].map(p => <option key={p} value={p} className="bg-[#0a0a0b] text-white">{p} pts</option>)}
-                        </select>
+                      <label className="text-[10px] font-black text-text-secondary/40 uppercase block">Points</label>
+                      <select
+                        value={q.points}
+                        onChange={(e) => updateQuestion(qIndex, 'points', parseInt(e.target.value, 10))}
+                        className="w-full bg-white/5 border border-white/5 p-2 rounded-lg text-xs font-black uppercase outline-none focus:border-primary/40"
+                      >
+                        {[500, 1000, 1500, 2000].map((p) => <option key={p} value={p} className="bg-[#161D27] text-white">{p} pts</option>)}
+                      </select>
                     </div>
                     {questions.length > 1 && (
-                      <button 
+                      <button
                         onClick={() => removeQuestion(qIndex)}
                         className="h-8 px-3 rounded-lg text-[11px] font-black text-rose-500/60 hover:text-rose-500 hover:bg-rose-500/5 transition-all uppercase tracking-[0.1em] flex items-center gap-2 group/del w-fit pt-0 mt-4"
                       >
@@ -178,7 +230,7 @@ export default function CreateQuiz() {
                       onChange={(e) => updateQuestion(qIndex, 'text', e.target.value)}
                       className="text-2xl font-black bg-transparent border-none outline-none w-full placeholder:text-white/20 tracking-tight text-white/90"
                     />
-                    
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       {q.options.map((o, oIndex) => (
                         <div key={oIndex} className="relative">
@@ -195,6 +247,7 @@ export default function CreateQuiz() {
                               ${o.isCorrect ? 'border-emerald-500/50 bg-emerald-500/5' : 'border-white/[0.05] focus:border-primary/40'}`}
                           />
                           <button
+                            type="button"
                             onClick={() => setCorrectOption(qIndex, oIndex)}
                             className={`absolute right-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md flex items-center justify-center transition-all
                               ${o.isCorrect ? 'bg-emerald-500 text-white' : 'bg-white/5 text-white/20 hover:text-white/40'}`}
@@ -204,7 +257,8 @@ export default function CreateQuiz() {
                         </div>
                       ))}
                       {q.options.length < 4 && (
-                        <button 
+                        <button
+                          type="button"
                           onClick={() => addOption(qIndex)}
                           className="h-14 border border-dashed border-white/[0.1] rounded-lg text-[10px] font-black uppercase text-text-secondary/80 hover:border-primary/60 hover:text-primary transition-all flex items-center justify-center gap-2"
                         >
@@ -219,9 +273,10 @@ export default function CreateQuiz() {
             ))}
           </AnimatePresence>
 
-          <button 
+          <button
+            type="button"
             onClick={addQuestion}
-            className="w-full py-12 border border-dashed border-white/[0.1] rounded-xl text-[11px] font-black uppercase tracking-widest text-[#6d28d9] hover:bg-white/[0.01] hover:text-[#7c3aed] transition-all flex flex-col items-center justify-center gap-4 group"
+            className="w-full py-12 border border-dashed border-[#42B3FF]/25 rounded-xl text-[11px] font-black uppercase tracking-widest text-[#42B3FF] hover:bg-[#42B3FF]/5 hover:text-[#7dd3fc] transition-all flex flex-col items-center justify-center gap-4 group"
           >
             <Plus size={24} className="text-primary-light group-hover:scale-110 transition-transform" />
             Add New Question

@@ -1,5 +1,18 @@
-import { Controller, Post, Body, Get, Param, Delete } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  NotFoundException,
+  Param,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { PrismaService } from './prisma.service';
+import { JwtAuthGuard } from './auth/jwt-auth.guard';
+import type { AuthenticatedRequest } from './auth/jwt-auth.guard';
+import { CreateQuizDto } from './dto/create-quiz.dto';
 
 @Controller('quizzes')
 export class QuizController {
@@ -8,36 +21,32 @@ export class QuizController {
   @Get()
   async getAllQuizzes() {
     return this.prismaService.quiz.findMany({
+      orderBy: { createdAt: 'desc' },
       include: {
         _count: {
-          select: { questions: true }
-        }
-      }
+          select: { questions: true },
+        },
+      },
     });
   }
-  @Post()
-  async createQuiz(@Body() data: { title: string, description: string, hostId: string, questions: any[] }) {
-    let effectiveHostId = data.hostId;
 
-    // Development Fallback: If hostId is a placeholder or missing, assign to the first available user
-    if (effectiveHostId === 'admin-id' || !effectiveHostId) {
-      const firstUser = await this.prismaService.user.findFirst();
-      if (firstUser) {
-        effectiveHostId = firstUser.id;
-      } else {
-        // If absolutely no users exist, create a dummy one to avoid failure
-        const adminUser = await this.prismaService.user.upsert({
-          where: { email: 'admin@quizblitz.com' },
-          update: {},
-          create: {
-            email: 'admin@quizblitz.com',
-            password: 'password123',
-            username: 'Admin',
-          },
-        });
-        effectiveHostId = adminUser.id;
-      }
-    }
+  @Get('stats/overview')
+  async getStats() {
+    const totalQuizzes = await this.prismaService.quiz.count();
+    const totalQuestions = await this.prismaService.question.count();
+    const activeSessions = await this.prismaService.session.count({
+      where: { status: 'IN_PROGRESS' },
+    });
+    return { totalQuizzes, totalQuestions, activeSessions };
+  }
+
+  @Post()
+  @UseGuards(JwtAuthGuard)
+  async createQuiz(
+    @Body() data: CreateQuizDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    const effectiveHostId = req.user.sub;
 
     return this.prismaService.quiz.create({
       data: {
@@ -47,11 +56,11 @@ export class QuizController {
         questions: {
           create: data.questions.map((q, index) => ({
             text: q.text,
-            timer: q.timer || 20,
-            points: q.points || 1000,
+            timer: q.timer ?? 20,
+            points: q.points ?? 1000,
             order: index,
             options: {
-              create: q.options.map((o: any) => ({
+              create: q.options.map((o) => ({
                 text: o.text,
                 isCorrect: o.isCorrect,
               })),
@@ -59,20 +68,50 @@ export class QuizController {
           })),
         },
       },
+      include: {
+        questions: {
+          orderBy: { order: 'asc' },
+          include: { options: true },
+        },
+      },
     });
   }
 
   @Get(':id')
+  @UseGuards(JwtAuthGuard)
   async getQuiz(@Param('id') id: string) {
-    return this.prismaService.quiz.findUnique({
+    const quiz = await this.prismaService.quiz.findUnique({
       where: { id },
-      include: { questions: { include: { options: true } } },
+      include: {
+        questions: {
+          orderBy: { order: 'asc' },
+          include: { options: true },
+        },
+      },
     });
+    if (!quiz) {
+      throw new NotFoundException('Quiz not found');
+    }
+    return quiz;
   }
 
   @Post(':id/session')
+  @UseGuards(JwtAuthGuard)
   async createSession(@Param('id') id: string) {
-    const pin = Math.floor(100000 + Math.random() * 900000).toString();
+    const quiz = await this.prismaService.quiz.findUnique({ where: { id } });
+    if (!quiz) {
+      throw new NotFoundException('Quiz not found');
+    }
+
+    let pin = Math.floor(100000 + Math.random() * 900000).toString();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const existing = await this.prismaService.session.findUnique({
+        where: { pin },
+      });
+      if (!existing) break;
+      pin = Math.floor(100000 + Math.random() * 900000).toString();
+    }
+
     return this.prismaService.session.create({
       data: {
         quizId: id,
@@ -83,46 +122,39 @@ export class QuizController {
   }
 
   @Delete(':id')
+  @UseGuards(JwtAuthGuard)
   async deleteQuiz(@Param('id') id: string) {
+    const quiz = await this.prismaService.quiz.findUnique({ where: { id } });
+    if (!quiz) {
+      throw new NotFoundException('Quiz not found');
+    }
+
     return this.prismaService.$transaction(async (tx) => {
-      // 1. Purge Sessions and their Participants
       const sessions = await tx.session.findMany({ where: { quizId: id } });
-      const sessionIds = sessions.map(s => s.id);
-      
+      const sessionIds = sessions.map((s) => s.id);
+
       await tx.participant.deleteMany({
-        where: { sessionId: { in: sessionIds } }
+        where: { sessionId: { in: sessionIds } },
       });
-      
+
       await tx.session.deleteMany({
-        where: { quizId: id }
+        where: { quizId: id },
       });
 
-      // 2. Purge Questions and their Options
       const questions = await tx.question.findMany({ where: { quizId: id } });
-      const questionIds = questions.map(q => q.id);
-      
+      const questionIds = questions.map((q) => q.id);
+
       await tx.option.deleteMany({
-        where: { questionId: { in: questionIds } }
-      });
-      
-      await tx.question.deleteMany({
-        where: { quizId: id }
+        where: { questionId: { in: questionIds } },
       });
 
-      // 3. Purge the focal Quiz entity
+      await tx.question.deleteMany({
+        where: { quizId: id },
+      });
+
       return tx.quiz.delete({
         where: { id },
       });
     });
-  }
-
-  @Get('stats/overview')
-  async getStats() {
-    const totalQuizzes = await this.prismaService.quiz.count();
-    const totalQuestions = await this.prismaService.question.count();
-    const activeSessions = await this.prismaService.session.count({
-      where: { status: 'IN_PROGRESS' }
-    });
-    return { totalQuizzes, totalQuestions, activeSessions };
   }
 }
